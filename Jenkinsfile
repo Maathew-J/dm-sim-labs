@@ -1,17 +1,15 @@
+
 pipeline {
   agent any
 
-  parameters {
-    string(name: 'IMAGE_REPO', defaultValue: 'your-dockerhub-user/dm-sim-labs', description: 'Docker image repository')
-    booleanParam(name: 'PUBLISH_IMAGE', defaultValue: false, description: 'Push the built image to the configured registry')
-    string(name: 'EC2_HOST', defaultValue: '', description: 'Optional EC2 public DNS/IP for deployment')
-    string(name: 'EC2_USER', defaultValue: 'ubuntu', description: 'SSH user on the EC2 instance')
-    string(name: 'EC2_DEPLOY_PATH', defaultValue: '/opt/dm-sim-labs', description: 'Directory containing the EC2 .env')
-    string(name: 'EC2_SSH_CREDENTIALS', defaultValue: 'aws-ec2-deploy-key', description: 'Jenkins SSH credential ID')
+  environment {
+    APP_DIR = '/var/lib/jenkins/workspace/DM-Sim-Labs-Deployment'
+    ENV_FILE = '/etc/dm-sim-labs/.env'
+    IMAGE_NAME = 'dm-sim-labs'
   }
 
   stages {
-    stage('Install and test') {
+    stage('Install and Test') {
       steps {
         sh 'npm ci'
         sh 'npm --prefix client ci'
@@ -20,45 +18,38 @@ pipeline {
       }
     }
 
-    stage('Build container') {
+    stage('Build Docker Image') {
       steps {
-        sh 'docker build -t dm-sim-labs:${BUILD_NUMBER} .'
-      }
-    }
-
-    stage('Publish image') {
-      when {
-        expression { params.PUBLISH_IMAGE }
-      }
-      steps {
-        withCredentials([usernamePassword(
-          credentialsId: 'docker-registry',
-          usernameVariable: 'REGISTRY_USERNAME',
-          passwordVariable: 'REGISTRY_PASSWORD'
-        )]) {
-          sh '''
-            printf '%s' "$REGISTRY_PASSWORD" | docker login -u "$REGISTRY_USERNAME" --password-stdin
-            docker tag "dm-sim-labs:${BUILD_NUMBER}" "${IMAGE_REPO}:${BUILD_NUMBER}"
-            docker push "${IMAGE_REPO}:${BUILD_NUMBER}"
-            docker logout
-          '''
-        }
+        sh '''
+          docker build -t ${IMAGE_NAME}:${BUILD_NUMBER} .
+        '''
       }
     }
 
     stage('Deploy to EC2') {
-      when {
-        expression { params.PUBLISH_IMAGE && params.EC2_HOST?.trim() }
-      }
       steps {
-        sshagent(credentials: [params.EC2_SSH_CREDENTIALS]) {
-          sh '''
-            ssh -o StrictHostKeyChecking=yes "$EC2_USER@$EC2_HOST" "mkdir -p '$EC2_DEPLOY_PATH'"
-            scp -o StrictHostKeyChecking=yes docker-compose.yml "$EC2_USER@$EC2_HOST:$EC2_DEPLOY_PATH/docker-compose.yml"
-            ssh -o StrictHostKeyChecking=yes "$EC2_USER@$EC2_HOST" \
-              "cd '$EC2_DEPLOY_PATH' && IMAGE='$IMAGE_REPO:$BUILD_NUMBER' docker compose pull && IMAGE='$IMAGE_REPO:$BUILD_NUMBER' docker compose up -d --no-build"
-          '''
-        }
+        sh '''
+          set -eu
+
+          cd "$APP_DIR"
+
+          sed -i "s/^IMAGE=.*/IMAGE=${IMAGE_NAME}:${BUILD_NUMBER}/" "$ENV_FILE"
+
+          docker compose --env-file "$ENV_FILE" up -d --no-build
+
+          echo "Waiting for application health..."
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:5000/health; then
+              echo "Deployment successful!"
+              exit 0
+            fi
+            sleep 5
+          done
+
+          echo "Health check failed!"
+          exit 1
+        '''
       }
     }
   }
