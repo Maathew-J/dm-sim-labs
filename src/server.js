@@ -69,7 +69,15 @@ db.prepare("UPDATE change_history SET change = 'Increased daily budget from ₹1
 
 const app = express();
 const clientBuildPath = fileURLToPath(new URL('../client/dist/', import.meta.url));
-app.use(helmet());
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        upgradeInsecureRequests: null,
+      },
+    },
+  })
+);
 app.use(cors({ origin: config.corsOrigins, credentials: true }));
 app.use(express.json({ limit: '2mb' }));
 app.use(morgan('dev'));
