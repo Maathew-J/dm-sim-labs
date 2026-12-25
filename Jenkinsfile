@@ -9,6 +9,7 @@ pipeline {
   }
 
   stages {
+
     stage('Install and Test') {
       steps {
         sh 'npm ci'
@@ -33,9 +34,12 @@ pipeline {
 
           cd "$APP_DIR"
 
-          sed -i "s/^IMAGE=.*/IMAGE=${IMAGE_NAME}:${BUILD_NUMBER}/" "$ENV_FILE"
+          echo "Deploying image: ${IMAGE_NAME}:${BUILD_NUMBER}"
 
-          docker compose --env-file "$ENV_FILE" up -d --no-build
+          IMAGE="${IMAGE_NAME}:${BUILD_NUMBER}" \
+            docker compose \
+            --env-file "$ENV_FILE" \
+            up -d --no-build
 
           echo "Waiting for application health..."
 
@@ -44,6 +48,7 @@ pipeline {
               echo "Deployment successful!"
               exit 0
             fi
+
             sleep 5
           done
 
@@ -51,6 +56,17 @@ pipeline {
           exit 1
         '''
       }
+    }
+
+  }
+
+  post {
+    success {
+      echo 'CI/CD pipeline completed successfully!'
+    }
+
+    failure {
+      echo 'Pipeline failed. Check the stage logs.'
     }
   }
 }
