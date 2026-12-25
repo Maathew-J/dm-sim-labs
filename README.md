@@ -88,4 +88,5 @@ Protected endpoints require:
 ```text
 Authorization: Bearer <token>
 ```
+.
 
